@@ -1,0 +1,43 @@
+name: tp
+on:
+  workflow_dispatch:
+    inputs:
+      pkg:
+        description: package name (vendor/name)
+        required: true
+        default: alpha-labs/tp-test
+      aud:
+        description: audience
+        required: false
+        default: private-packagist-trusted-publishing:alpha-labs
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  exchange:
+    runs-on: ubuntu-latest
+    steps:
+      - name: oidc exchange
+        env:
+          PKG: ${{ inputs.pkg }}
+          AUD: ${{ inputs.aud }}
+        run: |
+          python3 - <<'EOF'
+          import os, json, base64, urllib.request, urllib.parse, urllib.error
+          aud = os.environ['AUD']
+          url = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL'] + '&audience=' + urllib.parse.quote(aud, safe='')
+          req = urllib.request.Request(url, headers={'Authorization': 'Bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN'], 'Accept': 'application/json'})
+          tok = json.loads(urllib.request.urlopen(req).read())['value']
+          parts = tok.split('.')
+          pad = parts[1] + '=' * (-len(parts[1]) % 4)
+          claims = json.loads(base64.urlsafe_b64decode(pad))
+          print('REQ_AUD', aud)
+          print('CLAIMS', json.dumps({k: claims.get(k) for k in ('aud','sub','repository','repository_owner','repository_owner_id','workflow','job_workflow_ref','ref','environment','event_name','run_id','actor')}, indent=1))
+          pkg = os.environ['PKG']
+          for path in ('/api/oidc/token-exchange/alpha-labs/' + pkg,):
+              r = urllib.request.Request('https://packagist.com' + path, data=b'{}', method='POST', headers={'Authorization': 'Bearer ' + tok, 'Accept': 'application/json', 'Content-Type': 'application/json'})
+              try:
+                  resp = urllib.request.urlopen(r); print('EXCHANGE', resp.status, resp.read().decode()[:1200])
+              except urllib.error.HTTPError as e:
+                  print('EXCHANGE', e.code, e.read().decode()[:1200])
+          EOF
