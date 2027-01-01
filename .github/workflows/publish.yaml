@@ -3,9 +3,17 @@ on:
   workflow_dispatch:
     inputs:
       pkg:
-        description: package login
+        description: package
         required: true
         default: alpha-labs/tp-test
+      mode:
+        description: exchange|replay|aud
+        required: false
+        default: exchange
+      aud_override:
+        description: override audience
+        required: false
+        default: ""
 permissions:
   id-token: write
   contents: read
@@ -16,18 +24,30 @@ jobs:
       - name: oidc exchange
         env:
           PKG: ${{ inputs.pkg }}
+          MODE: ${{ inputs.mode }}
+          AUDO: ${{ inputs.aud_override }}
         run: |
           python3 - <<'EOF'
           import os, json, base64, urllib.request, urllib.parse, urllib.error
-          aud='private-packagist-trusted-publishing:alpha-labs'
-          url = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL'] + '&audience=' + urllib.parse.quote(aud, safe='')
-          tok = json.loads(urllib.request.urlopen(urllib.request.Request(url, headers={'Authorization':'Bearer '+os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})).read())['value']
+          mode=os.environ.get('MODE') or 'exchange'
+          aud=os.environ.get('AUDO') or 'private-packagist-trusted-publishing:alpha-labs'
+          def gettok(a):
+              url = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL'] + '&audience=' + urllib.parse.quote(a, safe='')
+              return json.loads(urllib.request.urlopen(urllib.request.Request(url, headers={'Authorization':'Bearer '+os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})).read())['value']
           pkg=os.environ['PKG']
-          r = urllib.request.Request('https://packagist.com/api/oidc/token-exchange/alpha-labs/'+pkg, data=b'', method='POST', headers={'Authorization':'Bearer '+tok,'Accept':'application/json'})
-          try:
-              resp=urllib.request.urlopen(r); raw=resp.read().decode()
-              print('STATUS', resp.status, 'RAWLEN', len(raw))
-              print('RAW_B64', base64.b64encode(raw.encode()).decode())
-          except urllib.error.HTTPError as e:
-              print('ERR', e.code, e.read().decode()[:300])
+          def exch(tok):
+              r = urllib.request.Request('https://packagist.com/api/oidc/token-exchange/alpha-labs/'+pkg, data=b'', method='POST', headers={'Authorization':'Bearer '+tok,'Accept':'application/json'})
+              try:
+                  resp=urllib.request.urlopen(r); raw=resp.read().decode(); return resp.status, raw
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode()[:400]
+          if mode=='replay':
+              t=gettok(aud)
+              s1,r1=exch(t); print('R1', s1, base64.b64encode(r1.encode()).decode())
+              s2,r2=exch(t); print('R2', s2, base64.b64encode(r2.encode()).decode())
+          elif mode=='aud':
+              t=gettok(aud); print('AUD_USED', aud)
+              s1,r1=exch(t); print('R1', s1, base64.b64encode(r1.encode()).decode())
+          else:
+              t=gettok(aud); s1,r1=exch(t); print('R1', s1, base64.b64encode(r1.encode()).decode())
           EOF
