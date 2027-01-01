@@ -6,6 +6,10 @@ on:
         description: package
         required: true
         default: alpha-labs/tp-test
+      aud_override:
+        description: aud
+        required: false
+        default: ""
   workflow_call:
     inputs:
       pkg:
